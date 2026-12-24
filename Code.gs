@@ -3,7 +3,7 @@
  * Optimized reads, idempotent writes, transaction edit and soft-delete.
  */
 const APP = {
-  NAME: 'FINTRACK', VERSION: '1.1.1', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
+  NAME: 'FINTRACK', VERSION: '1.1.2', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
   SHEETS: {
     SETTINGS: ['key','value'],
     ACCOUNTS: ['id','scope','name','type','opening_balance','created_at','active'],
