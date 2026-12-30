@@ -1,4 +1,4 @@
-# FINTRACK Personal v2.2.0 — Reset Keuangan & Pengaturan
+# FINTRACK Personal v2.2.1 — Reset Keuangan & Pengaturan
 
 ## Perubahan versi ini
 - Menu **Backup** diganti menjadi **Pengaturan**.
@@ -42,3 +42,27 @@
 - Pembaruan dashboard dilakukan saat data dimuat, setelah penyimpanan, saat tab aktif kembali, dan sesuai interval yang dipilih.
 - Pembayaran utang/piutang dicatat sebagai transaksi kas otomatis berdasarkan selisih perubahan jumlah yang sudah dibayar.
 - Pengujian sintaks JavaScript dilakukan secara lokal. Pengujian runtime terhadap spreadsheet, otorisasi Google, dan deployment milik pengguna tetap harus dilakukan setelah pemasangan.
+
+## Perbaikan v2.2.1
+- Memperbaiki penyimpanan transaksi: formulir transaksi tidak mengirim `scope`, sehingga validasi sebelumnya menerima nilai kosong dan menampilkan pesan 'FINTRACK hanya menerima ruang PERSONAL'. Server kini menetapkan `PERSONAL` sebagai nilai default jika field tidak dikirim, namun tetap menolak scope lain.
+- Perbaikan ini tidak mengubah atau menghapus data keuangan. Tidak perlu menjalankan reset atau setup ulang.
+
+
+## FINTRACK v2.2.2 — Form Transaksi Ringkas
+
+Pembaruan ini menyederhanakan formulir transaksi:
+- Jenis transaksi dipilih terlebih dahulu (Pemasukan atau Pengeluaran).
+- Kategori baru muncul sesuai jenis transaksi; kategori pemasukan tidak tercampur dengan kategori pengeluaran.
+- Nominal menjadi kolom utama setelah kategori.
+- Tanggal otomatis menggunakan tanggal lokal perangkat; tanggal dapat diubah melalui Detail tambahan.
+- Keterangan bersifat opsional.
+- Kolom pihak terkait dan referensi dihilangkan dari transaksi biasa. Catatan utang/piutang tetap dikelola melalui menu Utang dan pembayaran yang disinkronkan otomatis.
+- Kategori pembayaran utang/piutang yang dibuat otomatis oleh sistem tidak ditampilkan sebagai pilihan transaksi manual agar tidak terjadi pencatatan ganda.
+
+### Cara memasang
+1. Ganti isi `Index.html` dan `Code.gs` pada project Apps Script.
+2. Simpan project.
+3. Pilih Deploy → Manage deployments → Edit → New version → Deploy.
+4. Buka ulang aplikasi dan uji satu transaksi pemasukan serta satu transaksi pengeluaran.
+
+Pembaruan ini tidak memerlukan `setupFintrack()` dan tidak menjalankan reset. Data transaksi, saldo awal, kategori, utang/piutang, dan pengaturan yang sudah ada tetap dipertahankan.

@@ -3,7 +3,7 @@
  * Optimized reads, idempotent writes, transaction edit and soft-delete.
  */
 const APP = {
-  NAME: 'FINTRACK', VERSION: '2.2.0', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
+  NAME: 'FINTRACK', VERSION: '2.2.2', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
   SHEETS: {
     SETTINGS: ['key','value'],
     ACCOUNTS: ['id','scope','name','type','opening_balance','created_at','active'],
@@ -216,7 +216,10 @@ function syncDebtPayment_(ss,oldRecord,newRecord){
 }
 
 function validateTransaction_(r,ss){
-  r.scope=scope_(r.scope);if(!r.date||isNaN(new Date(r.date).getTime()))throw new Error('Tanggal transaksi tidak valid.');if(!['INCOME','EXPENSE','TRANSFER'].includes(r.type))throw new Error('Jenis transaksi tidak valid.');r.amount=positive_(r.amount);if(!r.account_id)throw new Error('Rekening sumber wajib dipilih.');
+  // Transaksi pada aplikasi ini selalu berada dalam ruang PERSONAL.
+  // Form transaksi tidak mengirim field scope, jadi tetapkan default PERSONAL
+  // jika field tidak disertakan; nilai lain yang dikirim tetap divalidasi.
+  r.scope=scope_(r.scope || 'PERSONAL');if(!r.date||isNaN(new Date(r.date).getTime()))throw new Error('Tanggal transaksi tidak valid.');if(!['INCOME','EXPENSE','TRANSFER'].includes(r.type))throw new Error('Jenis transaksi tidak valid.');r.amount=positive_(r.amount);if(!r.account_id)throw new Error('Rekening sumber wajib dipilih.');
   const accounts=rows_(ss.getSheetByName('ACCOUNTS')),source=accounts.find(a=>String(a.id)===String(r.account_id)&&a.scope===r.scope&&String(a.active)!=='false');if(!source)throw new Error('Rekening sumber tidak ditemukan.');
   if(r.type==='TRANSFER'){const dest=accounts.find(a=>String(a.id)===String(r.to_account_id)&&a.scope===r.scope&&String(a.active)!=='false');if(!dest)throw new Error('Rekening tujuan tidak valid.');if(String(r.account_id)===String(r.to_account_id))throw new Error('Rekening asal dan tujuan harus berbeda.');r.category='';}
   else if(!r.category)throw new Error('Kategori wajib diisi.');
