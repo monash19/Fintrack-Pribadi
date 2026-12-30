@@ -3,7 +3,7 @@
  * Optimized reads, idempotent writes, transaction edit and soft-delete.
  */
 const APP = {
-  NAME: 'FINTRACK', VERSION: '1.1.2', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
+  NAME: 'FINTRACK', VERSION: '2.1.0', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
   SHEETS: {
     SETTINGS: ['key','value'],
     ACCOUNTS: ['id','scope','name','type','opening_balance','created_at','active'],
@@ -34,7 +34,7 @@ function setupFintrack() {
     if(versionRow>=0)settings.getRange(versionRow+2,2).setValue(APP.VERSION);
     else settings.getRange(settings.getLastRow()+1,1,1,2).setValues([['APP_VERSION',APP.VERSION]]);
   }
-  seedCategories_(ss);seedAccounts_(ss);
+  seedCategories_(ss);ensurePersonalCategories_(ss);seedAccounts_(ss);
   return {ok:true,spreadsheetUrl:ss.getUrl(),message:'FINTRACK database siap. Skema diperbarui ke '+APP.VERSION};
 }
 
@@ -42,10 +42,10 @@ function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('
 
 function getAppData(){
   const ss=db_(),data={};
-  Object.keys(APP.SHEETS).filter(n=>!['IDEMPOTENCY','AUDIT_LOG'].includes(n)).forEach(n=>data[n.toLowerCase()]=rows_(ss.getSheetByName(n)));
+  ['CATEGORIES','TRANSACTIONS','DEBTS','ACCOUNTS'].forEach(n=>data[n.toLowerCase()]=rows_(ss.getSheetByName(n)));
   data.transactions=data.transactions.filter(t=>String(t.status||'ACTIVE')!=='VOID');
-  ['accounts','categories','goals','assets'].forEach(k=>data[k]=data[k].filter(x=>String(x.active)!=='false'));
-  data.summary=makeSummary_(data);data.databaseUrl=ss.getUrl();data.version=APP.VERSION;return data;
+  ['accounts','categories'].forEach(k=>data[k]=data[k].filter(x=>String(x.active)!=='false'));
+  data.summary={transactions:data.transactions.length,debts:data.debts.length};data.databaseUrl=ss.getUrl();data.version=APP.VERSION;return data;
 }
 
 function saveRecord(type,payload){
@@ -79,6 +79,7 @@ function saveRecord(type,payload){
     if(type==='ASSETS'){record.scope=scope_(record.scope);record.current_value=number_(record.current_value);record.active=true;}
     if(requestId)writeIdempotency_(ss,requestId,type,id,'PROCESSING');
     writeRecord_(sh,headers,record);
+    if(type==='DEBTS')syncDebtPayment_(ss,old,record);
     audit_(ss,old.id?'UPDATE':'CREATE',type,id,JSON.stringify({scope:record.scope||'',description:record.description||record.name||''}));
     if(requestId)updateIdempotencyState_(ss,requestId,'DONE');
     return {ok:true,id:id,duplicate:false};
@@ -117,28 +118,36 @@ function restoreTransaction(id){
 function getReport(filters){
   const data=getAppData(),f=filters||{},scope=f.scope||'ALL',period=f.period||'month',now=new Date(),year=Number(f.year)||now.getFullYear(),month=Number(f.month)||now.getMonth()+1;
   const tx=data.transactions.filter(t=>{const d=new Date(t.date);if(isNaN(d))return false;if(scope!=='ALL'&&t.scope!==scope)return false;if(period==='year')return d.getFullYear()===year;if(period==='month')return d.getFullYear()===year&&d.getMonth()+1===month;return true;});
-  const income=tx.filter(t=>t.type==='INCOME').reduce((s,t)=>s+number_(t.amount),0),expense=tx.filter(t=>t.type==='EXPENSE').reduce((s,t)=>s+number_(t.amount),0),byCategory={};
+  const income=tx.filter(t=>t.type==='INCOME').reduce((s,t)=>s+number_(t.amount),0),expense=tx.filter(t=>t.type==='EXPENSE').reduce((s,t)=>s+number_(t.amount),0),byCategory={},byIncomeCategory={};
   tx.filter(t=>t.type==='EXPENSE').forEach(t=>byCategory[t.category||'Tanpa kategori']=(byCategory[t.category||'Tanpa kategori']||0)+number_(t.amount));
-  return {income,expense,net:income-expense,count:tx.length,byCategory,transactions:tx};
+  tx.filter(t=>t.type==='INCOME').forEach(t=>byIncomeCategory[t.category||'Tanpa kategori']=(byIncomeCategory[t.category||'Tanpa kategori']||0)+number_(t.amount));
+  return {income,expense,net:income-expense,count:tx.length,byCategory,byIncomeCategory,transactions:tx};
 }
 
 function createBackup(){const ss=db_(),snapshot={created_at:new Date().toISOString(),spreadsheet_id:ss.getId(),sheets:{}};Object.keys(APP.SHEETS).forEach(n=>snapshot.sheets[n]=rows_(ss.getSheetByName(n)));const file=DriveApp.createFile('FINTRACK_BACKUP_'+Utilities.formatDate(new Date(),Session.getScriptTimeZone(),'yyyyMMdd_HHmmss')+'.json',JSON.stringify(snapshot,null,2),MimeType.PLAIN_TEXT);audit_(ss,'BACKUP','DATABASE',file.getId(),file.getUrl());return {ok:true,url:file.getUrl(),name:file.getName()};}
 
 function getDashboard(filters){
-  const ss=db_(),scope='PERSONAL',accounts=rows_(ss.getSheetByName('ACCOUNTS')).filter(a=>String(a.active)!=='false'&&a.scope===scope),transactions=rows_(ss.getSheetByName('TRANSACTIONS')).filter(t=>t.scope===scope&&String(t.status||'ACTIVE')!=='VOID'),budgets=rows_(ss.getSheetByName('BUDGETS')),goals=rows_(ss.getSheetByName('GOALS')).filter(g=>String(g.active)!=='false'&&g.scope===scope);
-  const now=new Date(),y=now.getFullYear(),m=now.getMonth()+1,month=y+'-'+String(m).padStart(2,'0');let income=0,expense=0;
-  const balanceMap={},budgetSpent={};accounts.forEach(a=>balanceMap[String(a.id)]=number_(a.opening_balance));
+  const ss=db_(),transactions=rows_(ss.getSheetByName('TRANSACTIONS')).filter(t=>t.scope==='PERSONAL'&&String(t.status||'ACTIVE')!=='VOID');
+  const accounts=rows_(ss.getSheetByName('ACCOUNTS')).filter(a=>a.scope==='PERSONAL'&&String(a.active)!=='false');
+  const now=new Date(),tz=Session.getScriptTimeZone(),today=Utilities.formatDate(now,tz,'yyyy-MM-dd');
+  const y=Number(Utilities.formatDate(now,tz,'yyyy')),m=Number(Utilities.formatDate(now,tz,'M')),month=y+'-'+String(m).padStart(2,'0');
+  const monday=new Date(now);monday.setHours(0,0,0,0);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
+  const weekStart=Utilities.formatDate(monday,tz,'yyyy-MM-dd');
+  let totalBalance=accounts.reduce((sum,a)=>sum+number_(a.opening_balance),0),income=0,expense=0,todayExpense=0,weekExpense=0,todayIncome=0;
+  const byCategory={},dailyWeek={},monthly=[];
+  for(let i=5;i>=0;i--){const dt=new Date(y,m-1-i,1);monthly.push({key:Utilities.formatDate(dt,tz,'yyyy-MM'),label:Utilities.formatDate(dt,tz,'MMM'),income:0,expense:0});}
+  const monthIndex={};monthly.forEach((x,i)=>monthIndex[x.key]=i);
   transactions.forEach(t=>{
-    const amount=number_(t.amount),aid=String(t.account_id),tid=String(t.to_account_id);
-    if(t.type==='INCOME'&&balanceMap[aid]!==undefined)balanceMap[aid]+=amount;
-    else if(t.type==='EXPENSE'&&balanceMap[aid]!==undefined)balanceMap[aid]-=amount;
-    else if(t.type==='TRANSFER'){if(balanceMap[aid]!==undefined)balanceMap[aid]-=amount;if(balanceMap[tid]!==undefined)balanceMap[tid]+=amount;}
-    const d=new Date(t.date);if(!isNaN(d)&&d.getFullYear()===y&&d.getMonth()+1===m){if(t.type==='INCOME')income+=amount;if(t.type==='EXPENSE'){expense+=amount;const k=String(t.category||'');budgetSpent[k]=(budgetSpent[k]||0)+amount;}}
+    const amount=number_(t.amount),key=String(t.date||'').slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(key))return;
+    if(t.type==='INCOME')totalBalance+=amount;if(t.type==='EXPENSE')totalBalance-=amount;
+    if(key===today){if(t.type==='EXPENSE')todayExpense+=amount;if(t.type==='INCOME')todayIncome+=amount;}
+    if(key>=weekStart&&key<=today&&t.type==='EXPENSE'){weekExpense+=amount;dailyWeek[key]=(dailyWeek[key]||0)+amount;}
+    const mk=key.slice(0,7);if(mk===month){if(t.type==='INCOME')income+=amount;if(t.type==='EXPENSE'){expense+=amount;const cat=String(t.category||'Tanpa kategori');byCategory[cat]=(byCategory[cat]||0)+amount;}}
+    if(monthIndex[mk]!==undefined){if(t.type==='INCOME')monthly[monthIndex[mk]].income+=amount;if(t.type==='EXPENSE')monthly[monthIndex[mk]].expense+=amount;}
   });
-  const accountRows=accounts.map(a=>Object.assign({},a,{balance:balanceMap[String(a.id)]||0}));
-  const budgetRows=budgets.filter(b=>b.period===month&&b.scope===scope).map(b=>{const spent=budgetSpent[String(b.category)]||0,limit=number_(b.limit_amount);return Object.assign({},b,{spent,remaining:limit-spent,percent:limit?spent/limit*100:0});});
-  transactions.sort((a,b)=>new Date(b.date)-new Date(a.date));
-  return {totalBalance:accountRows.reduce((s,a)=>s+a.balance,0),income,expense,net:income-expense,accounts:accountRows,budgets:budgetRows,goals,recent:transactions.slice(0,8),month};
+  transactions.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const weekDaily=[];for(let i=0;i<7;i++){const dt=new Date(monday);dt.setDate(monday.getDate()+i);const key=Utilities.formatDate(dt,tz,'yyyy-MM-dd');weekDaily.push({date:key,label:Utilities.formatDate(dt,tz,'EEE'),expense:dailyWeek[key]||0,isToday:key===today});}
+  return {totalBalance,income,expense,net:income-expense,todayExpense,todayIncome,weekExpense,byCategory,recent:transactions.slice(0,8),month,today,weekStart,monthly,weekDaily};
 }
 
 function validateTransaction_(r,ss){
@@ -148,7 +157,14 @@ function validateTransaction_(r,ss){
   else if(!r.category)throw new Error('Kategori wajib diisi.');
 }
 function makeSummary_(d){return {transactions:d.transactions.length,accounts:d.accounts.length,goals:d.goals.length,debts:d.debts.length,assets:d.assets.length};}
-function seedCategories_(ss){const sh=ss.getSheetByName('CATEGORIES');if(sh.getLastRow()>1)return;const cats=[];['PERSONAL'].forEach(scope=>{[['INCOME','Gaji / Pendapatan'],['INCOME','Pendapatan Lain'],['INCOME','Penjualan'],['INCOME','Modal Masuk'],['EXPENSE','Makanan'],['EXPENSE','Transportasi'],['EXPENSE','Tagihan'],['EXPENSE','Belanja'],['EXPENSE','Kesehatan'],['EXPENSE','Pendidikan'],['EXPENSE','Operasional'],['EXPENSE','Marketing'],['EXPENSE','Sewa'],['EXPENSE','Gaji Karyawan'],['EXPENSE','Pajak'],['EXPENSE','Lain-lain']].forEach(c=>cats.push([Utilities.getUuid(),scope,c[0],c[1],true]));});sh.getRange(2,1,cats.length,cats[0].length).setValues(cats);}
+function seedCategories_(ss){const sh=ss.getSheetByName('CATEGORIES');if(sh.getLastRow()>1)return;const cats=[];['PERSONAL'].forEach(scope=>{[['INCOME','Kerja (Part-time)'],['INCOME','Saku dari Orang Tua'],['INCOME','Pemasukan Lain'],['EXPENSE','Makanan'],['EXPENSE','Transportasi'],['EXPENSE','Pendidikan'],['EXPENSE','Kebutuhan Pribadi'],['EXPENSE','Tagihan'],['EXPENSE','Kesehatan'],['EXPENSE','Hiburan'],['EXPENSE','Pembayaran utang'],['EXPENSE','Lain-lain'],['INCOME','Pembayaran piutang']].forEach(c=>cats.push([Utilities.getUuid(),scope,c[0],c[1],true]));});sh.getRange(2,1,cats.length,cats[0].length).setValues(cats);}
+
+function ensurePersonalCategories_(ss){
+ const sh=ss.getSheetByName('CATEGORIES'),existing=rows_(sh),wanted=[['INCOME','Kerja (Part-time)'],['INCOME','Saku dari Orang Tua'],['INCOME','Pemasukan Lain'],['EXPENSE','Makanan'],['EXPENSE','Transportasi'],['EXPENSE','Pendidikan'],['EXPENSE','Kebutuhan Pribadi'],['EXPENSE','Tagihan'],['EXPENSE','Kesehatan'],['EXPENSE','Hiburan'],['EXPENSE','Pembayaran utang'],['INCOME','Pembayaran piutang'],['EXPENSE','Lain-lain']];
+ const add=wanted.filter(x=>!existing.some(r=>r.scope==='PERSONAL'&&r.flow===x[0]&&r.name===x[1])).map(x=>[Utilities.getUuid(),'PERSONAL',x[0],x[1],true]);
+ if(add.length)sh.getRange(sh.getLastRow()+1,1,add.length,5).setValues(add);
+}
+
 function seedAccounts_(ss){const sh=ss.getSheetByName('ACCOUNTS');if(sh.getLastRow()>1)return;sh.getRange(2,1,1,7).setValues([[Utilities.getUuid(),'PERSONAL','Kas Utama','CASH',0,new Date().toISOString(),true]]);}
 function db_(){const id=PropertiesService.getScriptProperties().getProperty(APP.PROP_ID);if(!id)throw new Error('Database belum dibuat. Jalankan setupFintrack() terlebih dahulu.');return SpreadsheetApp.openById(id);}
 function ensureHeaders_(sh,expected){if(sh.getLastRow()===0){sh.getRange(1,1,1,expected.length).setValues([expected]);return;}const current=headerNames_(sh);const missing=expected.filter(h=>!current.includes(h));if(missing.length)sh.getRange(1,current.length+1,1,missing.length).setValues([missing]);}
