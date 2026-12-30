@@ -1,31 +1,44 @@
-# FINTRACK Personal v2.1.0 — Dark Finance Dashboard
+# FINTRACK Personal v2.2.0 — Reset Keuangan & Pengaturan
 
-## Perubahan tampilan dan pemantauan
-- Dashboard menggunakan tema dark navy dengan aksen turquoise/neon green mengikuti referensi visual.
-- Saldo gabungan tetap menjadi satu angka; saldo rekening dan uang tunai tidak ditampilkan terpisah.
-- Ringkasan menampilkan pemasukan dan pengeluaran bulan berjalan.
-- Panel pemakaian uang menampilkan pengeluaran hari ini, minggu berjalan (Senin–Minggu), dan bulan berjalan.
-- Grafik membandingkan pemasukan dan pengeluaran enam bulan terakhir.
-- Grafik harian memperlihatkan pengeluaran setiap hari pada minggu berjalan.
-- Alokasi pengeluaran menampilkan kategori, nominal, dan persentase.
-- Laporan bulanan otomatis dihitung ketika halaman dibuka dan ketika bulan/tahun dipilih; tidak ada tombol "Tampilkan laporan".
-- Dashboard diperbarui setelah transaksi berhasil disimpan, saat halaman kembali aktif, dan setiap 60 detik selama dashboard terbuka.
+## Perubahan versi ini
+- Menu **Backup** diganti menjadi **Pengaturan**.
+- Pengaturan saldo awal, tanggal mulai pencatatan, interval penyegaran dashboard, awal minggu, dan jenis transaksi default.
+- Zona waktu dan mata uang ditetapkan ke Asia/Jakarta dan Rupiah (IDR).
+- Pengelolaan kategori pemasukan/pengeluaran: kategori baru dapat ditambahkan dari halaman Pengaturan.
+- Fitur **Reset keuangan lama** dengan konfirmasi dua tahap.
+- Reset menghapus baris data transaksi (termasuk transaksi yang dibatalkan), utang/piutang, anggaran, target, aset, dan kunci idempotensi.
+- Reset membuat satu akun bernama **Saldo Gabungan** dengan saldo awal yang dimasukkan pengguna.
+- Kategori, preferensi aplikasi, struktur database, dan audit log tetap dipertahankan. Riwayat reset ditulis ke audit log.
+- Pembayaran utang/piutang yang dicatat melalui perubahan jumlah dibayar menghasilkan transaksi otomatis pada arus kas.
+- Penghitungan minggu mengikuti pilihan awal minggu pada Pengaturan.
 
-## Upgrade
-1. Buat salinan spreadsheet database FINTRACK lama sebagai cadangan.
-2. Ganti isi file `Code.gs` dan `Index.html` pada proyek Apps Script dengan file versi ini.
-3. Pastikan zona waktu proyek Apps Script disetel ke `Asia/Jakarta` (Project Settings > Time zone), agar perhitungan hari dan minggu sesuai waktu lokal.
-4. Jalankan `setupFintrack()` sekali dari editor Apps Script dan berikan izin yang diminta.
-5. Deploy ulang sebagai Web App melalui Manage deployments > Edit > New version.
-6. Buka aplikasi, lalu periksa saldo gabungan, transaksi, serta laporan.
+## Pengaturan awal yang disarankan
+- Saldo awal: Rp0 (atau isi jumlah uang yang benar-benar tersedia pada tanggal mulai).
+- Tanggal mulai: tanggal Anda mulai menggunakan FINTRACK.
+- Penyegaran dashboard: 60 detik.
+- Awal minggu: Senin.
+- Jenis transaksi default: Pengeluaran.
+- Mata uang: Rupiah (IDR).
+- Zona waktu: Asia/Jakarta.
 
-## Catatan data dan pembaruan
-- Data transaksi tetap disimpan di Google Sheets. Perhitungan dashboard/laporan dilakukan dari transaksi aktif yang tersimpan; tidak dibuat sheet rekap bulanan terpisah.
-- Pembaruan otomatis berlaku setelah transaksi disimpan melalui aplikasi. Perubahan manual langsung di Google Sheets akan terlihat pada pemuatan ulang/penyegaran berikutnya.
-- Dashboard melakukan penyegaran berkala setiap 60 detik selama halaman dashboard terbuka. Ini bukan sinkronisasi bank otomatis.
-- Sheet aset, target, dan anggaran lama tidak dihapus permanen oleh paket ini; data lama tetap aman di spreadsheet. Modulnya tidak ditampilkan pada menu utama.
-- Saldo gabungan menghitung jumlah saldo awal seluruh akun aktif ditambah pemasukan dan dikurangi pengeluaran aktif. Transfer antar rekening tidak mengubah saldo gabungan.
-- Gunakan satu akun kas utama untuk pencatatan baru. Akun lama tetap tersimpan sebagai bagian dari data historis; jangan menghapus atau mengubah saldo awal tanpa memeriksa transaksi lama.
+## Cara memasang
+1. Simpan salinan proyek Apps Script dan spreadsheet secara manual sebelum mengganti kode, jika Anda ingin mempertahankan arsip historis. Fitur backup aplikasi telah dihilangkan dari menu.
+2. Ganti seluruh isi `Code.gs` dan `Index.html` dengan file dari paket ini.
+3. Pada Project Settings Apps Script, atur Time zone menjadi `Asia/Jakarta`.
+4. Jalankan `setupFintrack()` satu kali dari editor Apps Script dan berikan izin yang diminta.
+5. Deploy ulang melalui **Manage deployments > Edit > New version**.
+6. Buka aplikasi, masuk ke **Pengaturan**, periksa saldo awal dan preferensi.
+7. Untuk memulai dari nol, masukkan saldo awal, ketik persis `RESET FINTRACK`, lalu konfirmasi. Reset tidak dapat dibatalkan.
 
-## Batas pengujian
-File telah diperiksa secara sintaks JavaScript. Pengujian langsung terhadap spreadsheet dan deployment Apps Script milik pengguna tetap perlu dilakukan setelah pemasangan.
+## Dampak reset
+- Data transaksi lama, termasuk transaksi berstatus dibatalkan, dihapus dari tabel transaksi.
+- Catatan utang/piutang, anggaran, target, aset, dan token idempotensi dihapus.
+- Akun lama diganti dengan satu akun **Saldo Gabungan**.
+- Kategori, preferensi, spreadsheet database, dan audit log tidak dihapus.
+- Setelah reset, dashboard dan laporan dimulai dari transaksi baru. Saldo awal akan menjadi dasar saldo gabungan.
+
+## Catatan teknis dan batas pengujian
+- Laporan dan dashboard dihitung dari data transaksi yang tersimpan; tidak ada rekap bulanan duplikat.
+- Pembaruan dashboard dilakukan saat data dimuat, setelah penyimpanan, saat tab aktif kembali, dan sesuai interval yang dipilih.
+- Pembayaran utang/piutang dicatat sebagai transaksi kas otomatis berdasarkan selisih perubahan jumlah yang sudah dibayar.
+- Pengujian sintaks JavaScript dilakukan secara lokal. Pengujian runtime terhadap spreadsheet, otorisasi Google, dan deployment milik pengguna tetap harus dilakukan setelah pemasangan.

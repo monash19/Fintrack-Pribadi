@@ -3,7 +3,7 @@
  * Optimized reads, idempotent writes, transaction edit and soft-delete.
  */
 const APP = {
-  NAME: 'FINTRACK', VERSION: '2.1.0', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
+  NAME: 'FINTRACK', VERSION: '2.2.0', PROP_ID: 'FINTRACK_SPREADSHEET_ID',
   SHEETS: {
     SETTINGS: ['key','value'],
     ACCOUNTS: ['id','scope','name','type','opening_balance','created_at','active'],
@@ -34,7 +34,8 @@ function setupFintrack() {
     if(versionRow>=0)settings.getRange(versionRow+2,2).setValue(APP.VERSION);
     else settings.getRange(settings.getLastRow()+1,1,1,2).setValues([['APP_VERSION',APP.VERSION]]);
   }
-  seedCategories_(ss);ensurePersonalCategories_(ss);seedAccounts_(ss);
+  seedCategories_(ss);ensurePersonalCategories_(ss);seedAccounts_(ss);ensureDefaultSettings_(ss);
+  ss.setSpreadsheetTimeZone('Asia/Jakarta');
   return {ok:true,spreadsheetUrl:ss.getUrl(),message:'FINTRACK database siap. Skema diperbarui ke '+APP.VERSION};
 }
 
@@ -45,6 +46,7 @@ function getAppData(){
   ['CATEGORIES','TRANSACTIONS','DEBTS','ACCOUNTS'].forEach(n=>data[n.toLowerCase()]=rows_(ss.getSheetByName(n)));
   data.transactions=data.transactions.filter(t=>String(t.status||'ACTIVE')!=='VOID');
   ['accounts','categories'].forEach(k=>data[k]=data[k].filter(x=>String(x.active)!=='false'));
+  data.settings=settingsMap_(ss);data.openingBalance=number_((data.accounts.find(a=>a.scope==='PERSONAL')||{}).opening_balance);
   data.summary={transactions:data.transactions.length,debts:data.debts.length};data.databaseUrl=ss.getUrl();data.version=APP.VERSION;return data;
 }
 
@@ -124,14 +126,62 @@ function getReport(filters){
   return {income,expense,net:income-expense,count:tx.length,byCategory,byIncomeCategory,transactions:tx};
 }
 
-function createBackup(){const ss=db_(),snapshot={created_at:new Date().toISOString(),spreadsheet_id:ss.getId(),sheets:{}};Object.keys(APP.SHEETS).forEach(n=>snapshot.sheets[n]=rows_(ss.getSheetByName(n)));const file=DriveApp.createFile('FINTRACK_BACKUP_'+Utilities.formatDate(new Date(),Session.getScriptTimeZone(),'yyyyMMdd_HHmmss')+'.json',JSON.stringify(snapshot,null,2),MimeType.PLAIN_TEXT);audit_(ss,'BACKUP','DATABASE',file.getId(),file.getUrl());return {ok:true,url:file.getUrl(),name:file.getName()};}
+function settingsMap_(ss){
+  const sh=ss.getSheetByName('SETTINGS'),out={};
+  rows_(sh).forEach(r=>out[String(r.key)]=r.value);
+  return Object.assign({APP_VERSION:APP.VERSION,CURRENCY:'IDR',TIMEZONE:'Asia/Jakarta',WEEK_START:'MONDAY',REFRESH_SECONDS:'60',DEFAULT_TYPE:'EXPENSE',START_DATE:Utilities.formatDate(new Date(),'Asia/Jakarta','yyyy-MM-dd')},out);
+}
+function ensureDefaultSettings_(ss){
+  const sh=ss.getSheetByName('SETTINGS'),existing=settingsMap_(ss),defaults={CURRENCY:'IDR',TIMEZONE:'Asia/Jakarta',WEEK_START:'MONDAY',REFRESH_SECONDS:'60',DEFAULT_TYPE:'EXPENSE',START_DATE:Utilities.formatDate(new Date(),'Asia/Jakarta','yyyy-MM-dd')};
+  Object.keys(defaults).forEach(k=>{if(existing[k]===undefined||existing[k]==='')setSetting_(sh,k,defaults[k]);});
+  setSetting_(sh,'APP_VERSION',APP.VERSION);
+}
+function setSetting_(sh,key,value){
+  const last=sh.getLastRow();if(last>=2){const vals=sh.getRange(2,1,last-1,2).getValues();for(let i=0;i<vals.length;i++){if(String(vals[i][0])===String(key)){sh.getRange(i+2,2).setValue(value);return;}}}
+  sh.getRange(sh.getLastRow()+1,1,1,2).setValues([[key,value]]);
+}
+function saveAppSettings(payload){
+  payload=payload||{};const ss=db_(),sh=ss.getSheetByName('SETTINGS');
+  const refresh=String(payload.REFRESH_SECONDS||'60');if(!['30','60','120','300'].includes(refresh))throw new Error('Interval penyegaran tidak valid.');
+  const week=String(payload.WEEK_START||'MONDAY');if(!['MONDAY','SUNDAY'].includes(week))throw new Error('Awal minggu tidak valid.');
+  const def=String(payload.DEFAULT_TYPE||'EXPENSE');if(!['INCOME','EXPENSE'].includes(def))throw new Error('Jenis transaksi default tidak valid.');
+  const start=String(payload.START_DATE||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||isNaN(new Date(start+'T00:00:00').getTime()))throw new Error('Tanggal mulai pencatatan tidak valid.');
+  const opening=number_(payload.OPENING_BALANCE);if(opening<0)throw new Error('Saldo awal tidak boleh negatif.');
+  setSetting_(sh,'CURRENCY','IDR');setSetting_(sh,'TIMEZONE','Asia/Jakarta');setSetting_(sh,'WEEK_START',week);setSetting_(sh,'REFRESH_SECONDS',refresh);setSetting_(sh,'DEFAULT_TYPE',def);setSetting_(sh,'START_DATE',start);
+  const accounts=ss.getSheetByName('ACCOUNTS'),rows=rows_(accounts),primary=rows.find(a=>a.scope==='PERSONAL');
+  if(primary){const found=findRecordLocation_(accounts,primary.id);const h=headerNames_(accounts);accounts.getRange(found.row,h.indexOf('opening_balance')+1).setValue(opening);}
+  setSetting_(sh,'OPENING_BALANCE',String(opening));ss.setSpreadsheetTimeZone('Asia/Jakarta');
+  return {ok:true,settings:settingsMap_(ss),openingBalance:opening};
+}
+function addCategory(flow,name){
+  flow=String(flow||'').toUpperCase();name=String(name||'').trim();
+  if(!['INCOME','EXPENSE'].includes(flow))throw new Error('Jenis kategori tidak valid.');
+  if(!name||name.length>40)throw new Error('Nama kategori wajib diisi dan maksimal 40 karakter.');
+  const ss=db_(),sh=ss.getSheetByName('CATEGORIES'),existing=rows_(sh);
+  if(existing.some(x=>x.scope==='PERSONAL'&&x.flow===flow&&String(x.name).toLowerCase()===name.toLowerCase()&&String(x.active)!=='false'))throw new Error('Kategori tersebut sudah tersedia.');
+  sh.appendRow([Utilities.getUuid(),'PERSONAL',flow,name,true]);return {ok:true};
+}
+function resetFinancialData(openingBalance,confirmation){
+  if(String(confirmation||'')!=='RESET FINTRACK')throw new Error('Konfirmasi tidak cocok. Ketik RESET FINTRACK untuk melanjutkan.');
+  const opening=number_(openingBalance);if(opening<0)throw new Error('Saldo awal tidak boleh negatif.');
+  const lock=LockService.getScriptLock();lock.waitLock(20000);
+  try{
+    const ss=db_();
+    ['TRANSACTIONS','DEBTS','BUDGETS','GOALS','ASSETS','IDEMPOTENCY'].forEach(name=>{const sh=ss.getSheetByName(name);if(sh&&sh.getLastRow()>1)sh.deleteRows(2,sh.getLastRow()-1);});
+    const acc=ss.getSheetByName('ACCOUNTS');if(acc.getLastRow()>1)acc.deleteRows(2,acc.getLastRow()-1);
+    acc.appendRow([Utilities.getUuid(),'PERSONAL','Saldo Gabungan','CASH',opening,new Date().toISOString(),true]);
+    const settings=ss.getSheetByName('SETTINGS');setSetting_(settings,'OPENING_BALANCE',String(opening));
+    audit_(ss,'RESET','FINANCIAL_DATA','ALL',JSON.stringify({opening_balance:opening,reset_at:new Date().toISOString()}));
+    return {ok:true,openingBalance:opening,message:'Pencatatan keuangan baru berhasil dimulai.'};
+  }finally{lock.releaseLock();}
+}
 
 function getDashboard(filters){
   const ss=db_(),transactions=rows_(ss.getSheetByName('TRANSACTIONS')).filter(t=>t.scope==='PERSONAL'&&String(t.status||'ACTIVE')!=='VOID');
   const accounts=rows_(ss.getSheetByName('ACCOUNTS')).filter(a=>a.scope==='PERSONAL'&&String(a.active)!=='false');
-  const now=new Date(),tz=Session.getScriptTimeZone(),today=Utilities.formatDate(now,tz,'yyyy-MM-dd');
+  const now=new Date(),tz='Asia/Jakarta',today=Utilities.formatDate(now,tz,'yyyy-MM-dd');
   const y=Number(Utilities.formatDate(now,tz,'yyyy')),m=Number(Utilities.formatDate(now,tz,'M')),month=y+'-'+String(m).padStart(2,'0');
-  const monday=new Date(now);monday.setHours(0,0,0,0);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
+  const monday=new Date(now);monday.setHours(0,0,0,0);const weekStartPref=String(settingsMap_(ss).WEEK_START||'MONDAY');monday.setDate(monday.getDate()-(weekStartPref==='SUNDAY'?monday.getDay():(monday.getDay()+6)%7));
   const weekStart=Utilities.formatDate(monday,tz,'yyyy-MM-dd');
   let totalBalance=accounts.reduce((sum,a)=>sum+number_(a.opening_balance),0),income=0,expense=0,todayExpense=0,weekExpense=0,todayIncome=0;
   const byCategory={},dailyWeek={},monthly=[];
@@ -148,6 +198,21 @@ function getDashboard(filters){
   transactions.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const weekDaily=[];for(let i=0;i<7;i++){const dt=new Date(monday);dt.setDate(monday.getDate()+i);const key=Utilities.formatDate(dt,tz,'yyyy-MM-dd');weekDaily.push({date:key,label:Utilities.formatDate(dt,tz,'EEE'),expense:dailyWeek[key]||0,isToday:key===today});}
   return {totalBalance,income,expense,net:income-expense,todayExpense,todayIncome,weekExpense,byCategory,recent:transactions.slice(0,8),month,today,weekStart,monthly,weekDaily};
+}
+
+function syncDebtPayment_(ss,oldRecord,newRecord){
+  const before=oldRecord&&oldRecord.id?number_(oldRecord.paid_amount):0;
+  const after=number_(newRecord.paid_amount),delta=after-before;
+  if(!delta)return;
+  const accounts=rows_(ss.getSheetByName('ACCOUNTS')).filter(a=>a.scope==='PERSONAL'&&String(a.active)!=='false');
+  if(!accounts.length)throw new Error('Saldo gabungan belum tersedia. Jalankan reset/pengaturan awal terlebih dahulu.');
+  const kind=String(newRecord.kind||'DEBT'),isDebt=kind==='DEBT';
+  const flow=delta>0?(isDebt?'EXPENSE':'INCOME'):(isDebt?'INCOME':'EXPENSE');
+  const category=isDebt?(flow==='EXPENSE'?'Pembayaran utang':'Koreksi pembayaran utang'):(flow==='INCOME'?'Pembayaran piutang':'Koreksi pembayaran piutang');
+  const amount=Math.abs(delta),now=new Date(),id=Utilities.getUuid();
+  const tx={id:id,date:Utilities.formatDate(now,'Asia/Jakarta','yyyy-MM-dd'),scope:'PERSONAL',type:flow,account_id:accounts[0].id,to_account_id:'',category:category,description:(delta>0?'Pembayaran ':'Koreksi pembayaran ')+(isDebt?'utang kepada ':'piutang dari ')+(newRecord.party||'pihak terkait'),amount:amount,counterparty:newRecord.party||'',reference:'DEBT:'+newRecord.id,created_at:now.toISOString(),updated_at:now.toISOString(),status:'ACTIVE',deleted_at:'',deleted_reason:''};
+  validateTransaction_(tx,ss);writeRecord_(ss.getSheetByName('TRANSACTIONS'),APP.SHEETS.TRANSACTIONS,tx);
+  audit_(ss,'SYNC_PAYMENT','TRANSACTIONS',id,'Terhubung dengan catatan utang/piutang '+newRecord.id);
 }
 
 function validateTransaction_(r,ss){
