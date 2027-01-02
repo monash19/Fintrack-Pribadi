@@ -1,68 +1,33 @@
-# FINTRACK Personal v2.2.1 — Reset Keuangan & Pengaturan
+# FINTRACK Personal v2.2.4 — Pemisahan Aksi Utang & Piutang
 
 ## Perubahan versi ini
-- Menu **Backup** diganti menjadi **Pengaturan**.
-- Pengaturan saldo awal, tanggal mulai pencatatan, interval penyegaran dashboard, awal minggu, dan jenis transaksi default.
-- Zona waktu dan mata uang ditetapkan ke Asia/Jakarta dan Rupiah (IDR).
-- Pengelolaan kategori pemasukan/pengeluaran: kategori baru dapat ditambahkan dari halaman Pengaturan.
-- Fitur **Reset keuangan lama** dengan konfirmasi dua tahap.
-- Reset menghapus baris data transaksi (termasuk transaksi yang dibatalkan), utang/piutang, anggaran, target, aset, dan kunci idempotensi.
-- Reset membuat satu akun bernama **Saldo Gabungan** dengan saldo awal yang dimasukkan pengguna.
-- Kategori, preferensi aplikasi, struktur database, dan audit log tetap dipertahankan. Riwayat reset ditulis ke audit log.
-- Pembayaran utang/piutang yang dicatat melalui perubahan jumlah dibayar menghasilkan transaksi otomatis pada arus kas.
-- Penghitungan minggu mengikuti pilihan awal minggu pada Pengaturan.
+- Tombol **Ubah** dan **Bayar** dipisahkan pada setiap catatan utang/piutang.
+- **Ubah** hanya mengedit informasi catatan (jenis, pihak, nominal pokok, jatuh tempo, dan keterangan); jumlah yang sudah dibayar tidak diedit dari formulir ini.
+- **Bayar** membuka formulir khusus pembayaran dengan informasi pihak, total pembayaran sebelumnya, dan sisa tagihan.
+- Pembayaran sebagian maupun pelunasan memperbarui catatan utang/piutang yang sama menggunakan ID lama.
+- Nominal pembayaran harus lebih dari nol dan tidak boleh melebihi sisa tagihan.
+- Pembayaran tetap disinkronkan sebagai transaksi kas otomatis melalui mekanisme backend yang sudah ada.
+- Tombol **Bayar** tidak ditampilkan jika catatan sudah lunas.
 
-## Pengaturan awal yang disarankan
-- Saldo awal: Rp0 (atau isi jumlah uang yang benar-benar tersedia pada tanggal mulai).
-- Tanggal mulai: tanggal Anda mulai menggunakan FINTRACK.
-- Penyegaran dashboard: 60 detik.
-- Awal minggu: Senin.
-- Jenis transaksi default: Pengeluaran.
-- Mata uang: Rupiah (IDR).
-- Zona waktu: Asia/Jakarta.
+## Cara memperbarui tanpa menghapus data
+1. Buat salinan spreadsheet database dan, bila memungkinkan, salinan project Apps Script sebagai cadangan.
+2. Buka project Apps Script FINTRACK yang sedang digunakan.
+3. Ganti seluruh isi file `Code.gs` dengan file `Code.gs` dari paket ini.
+4. Ganti seluruh isi file `Index.html` dengan file `Index.html` dari paket ini.
+5. Simpan perubahan.
+6. Pilih **Deploy → Manage deployments**.
+7. Edit deployment yang sedang digunakan, pilih **New version**, lalu klik **Deploy**.
+8. Buka ulang aplikasi dan uji tombol **Ubah** serta **Bayar** pada satu catatan yang masih berjalan.
 
-## Cara memasang
-1. Simpan salinan proyek Apps Script dan spreadsheet secara manual sebelum mengganti kode, jika Anda ingin mempertahankan arsip historis. Fitur backup aplikasi telah dihilangkan dari menu.
-2. Ganti seluruh isi `Code.gs` dan `Index.html` dengan file dari paket ini.
-3. Pada Project Settings Apps Script, atur Time zone menjadi `Asia/Jakarta`.
-4. Jalankan `setupFintrack()` satu kali dari editor Apps Script dan berikan izin yang diminta.
-5. Deploy ulang melalui **Manage deployments > Edit > New version**.
-6. Buka aplikasi, masuk ke **Pengaturan**, periksa saldo awal dan preferensi.
-7. Untuk memulai dari nol, masukkan saldo awal, ketik persis `RESET FINTRACK`, lalu konfirmasi. Reset tidak dapat dibatalkan.
+## Sangat penting
+- **Jangan menjalankan `setupFintrack()` untuk pembaruan ini.**
+- **Jangan menjalankan reset keuangan.**
+- Jangan membuat spreadsheet database baru dan jangan mengganti Script Property `FINTRACK_SPREADSHEET_ID`.
+- Versi ini menggunakan spreadsheet dan tabel yang sama. Kode tidak menghapus, mengosongkan, atau memindahkan catatan transaksi, utang/piutang, saldo, kategori, maupun pengaturan.
+- Buat cadangan terlebih dahulu sebelum mengganti kode, sebagai langkah pengamanan standar.
 
-## Dampak reset
-- Data transaksi lama, termasuk transaksi berstatus dibatalkan, dihapus dari tabel transaksi.
-- Catatan utang/piutang, anggaran, target, aset, dan token idempotensi dihapus.
-- Akun lama diganti dengan satu akun **Saldo Gabungan**.
-- Kategori, preferensi, spreadsheet database, dan audit log tidak dihapus.
-- Setelah reset, dashboard dan laporan dimulai dari transaksi baru. Saldo awal akan menjadi dasar saldo gabungan.
+## Alur pembayaran
+Jika sisa tagihan Rp500.000 dan sudah dibayar Rp100.000, pengguna dapat menekan **Bayar** dan memasukkan pembayaran baru maksimal Rp400.000. Setelah berhasil, jumlah dibayar pada catatan yang sama bertambah sesuai nominal pembayaran, status menjadi **LUNAS** jika mencapai pokok, dan transaksi kas otomatis dibuat berdasarkan selisih pembayaran.
 
-## Catatan teknis dan batas pengujian
-- Laporan dan dashboard dihitung dari data transaksi yang tersimpan; tidak ada rekap bulanan duplikat.
-- Pembaruan dashboard dilakukan saat data dimuat, setelah penyimpanan, saat tab aktif kembali, dan sesuai interval yang dipilih.
-- Pembayaran utang/piutang dicatat sebagai transaksi kas otomatis berdasarkan selisih perubahan jumlah yang sudah dibayar.
-- Pengujian sintaks JavaScript dilakukan secara lokal. Pengujian runtime terhadap spreadsheet, otorisasi Google, dan deployment milik pengguna tetap harus dilakukan setelah pemasangan.
-
-## Perbaikan v2.2.1
-- Memperbaiki penyimpanan transaksi: formulir transaksi tidak mengirim `scope`, sehingga validasi sebelumnya menerima nilai kosong dan menampilkan pesan 'FINTRACK hanya menerima ruang PERSONAL'. Server kini menetapkan `PERSONAL` sebagai nilai default jika field tidak dikirim, namun tetap menolak scope lain.
-- Perbaikan ini tidak mengubah atau menghapus data keuangan. Tidak perlu menjalankan reset atau setup ulang.
-
-
-## FINTRACK v2.2.2 — Form Transaksi Ringkas
-
-Pembaruan ini menyederhanakan formulir transaksi:
-- Jenis transaksi dipilih terlebih dahulu (Pemasukan atau Pengeluaran).
-- Kategori baru muncul sesuai jenis transaksi; kategori pemasukan tidak tercampur dengan kategori pengeluaran.
-- Nominal menjadi kolom utama setelah kategori.
-- Tanggal otomatis menggunakan tanggal lokal perangkat; tanggal dapat diubah melalui Detail tambahan.
-- Keterangan bersifat opsional.
-- Kolom pihak terkait dan referensi dihilangkan dari transaksi biasa. Catatan utang/piutang tetap dikelola melalui menu Utang dan pembayaran yang disinkronkan otomatis.
-- Kategori pembayaran utang/piutang yang dibuat otomatis oleh sistem tidak ditampilkan sebagai pilihan transaksi manual agar tidak terjadi pencatatan ganda.
-
-### Cara memasang
-1. Ganti isi `Index.html` dan `Code.gs` pada project Apps Script.
-2. Simpan project.
-3. Pilih Deploy → Manage deployments → Edit → New version → Deploy.
-4. Buka ulang aplikasi dan uji satu transaksi pemasukan serta satu transaksi pengeluaran.
-
-Pembaruan ini tidak memerlukan `setupFintrack()` dan tidak menjalankan reset. Data transaksi, saldo awal, kategori, utang/piutang, dan pengaturan yang sudah ada tetap dipertahankan.
+## Batas pengujian
+Pemeriksaan sintaks JavaScript dilakukan secara lokal. Pengujian langsung terhadap spreadsheet, otorisasi Google, dan deployment akun pengguna tetap perlu dilakukan setelah pemasangan.
